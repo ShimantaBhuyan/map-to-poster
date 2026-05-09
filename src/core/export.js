@@ -32,6 +32,7 @@ async function captureMapSnapshot() {
 	const ctx = canvas.getContext('2d');
 
 	if (isArtistic) {
+		console.log('[Export] Artistic mode snapshot...');
 		const artisticMap = getArtisticMapInstance();
 		if (artisticMap && artisticContainer) {
 			try {
@@ -96,6 +97,7 @@ async function captureMapSnapshot() {
 				}
 
 				const data = canvas.toDataURL('image/png');
+				console.log('[Export] Artistic snapshot done.');
 
 				artisticContainer.style.width = originalWidth;
 				artisticContainer.style.height = originalHeight;
@@ -107,6 +109,7 @@ async function captureMapSnapshot() {
 			}
 		}
 	} else if (mapPreviewContainer) {
+		console.log('[Export] Tile mode snapshot, tiles found:', mapPreviewContainer.querySelectorAll('.leaflet-tile').length);
 		try {
 			const tiles = Array.from(mapPreviewContainer.querySelectorAll('.leaflet-tile'));
 
@@ -171,11 +174,13 @@ async function captureMapSnapshot() {
 				drawComplexRouteToCtx(ctx, points, theme.route || '#EF4444', themeBg);
 			}
 
+			console.log('[Export] Tile snapshot done.');
 			return canvas.toDataURL('image/png');
 		} catch (e) {
 			console.error('Gagal capture Leaflet Map:', e);
 		}
 	}
+	console.log('[Export] captureMapSnapshot returning null.');
 	return null;
 }
 
@@ -255,252 +260,264 @@ async function drawMarkerToCtx(ctx, x, y, color) {
 	});
 }
 
+async function generateExportCanvas(element, options = {}) {
+	console.log('[Export] Starting captureMapSnapshot...');
+	const snapshot = await captureMapSnapshot();
+	console.log('[Export] captureMapSnapshot done, snapshot length:', snapshot?.length);
+	const targetWidth = state.width;
+	const targetHeight = state.height;
+
+	if (document.fonts && document.fonts.ready) {
+		console.log('[Export] Waiting for fonts...');
+		try { await document.fonts.ready; } catch (e) { }
+		console.log('[Export] Fonts ready.');
+	}
+
+	const posterContainerEl = document.getElementById('poster-container');
+	const logicalContainerWidth = posterContainerEl ? (posterContainerEl.offsetWidth || targetWidth) : targetWidth;
+	const logicalContainerHeight = posterContainerEl ? (posterContainerEl.offsetHeight || targetHeight) : targetHeight;
+	const scale = logicalContainerWidth > 0 ? (targetWidth / logicalContainerWidth) : 1;
+
+	console.log('[Export] Starting html2canvas, scale:', scale, 'size:', Math.round(logicalContainerWidth), 'x', Math.round(logicalContainerHeight));
+	const canvas = await html2canvas(element, {
+		useCORS: true,
+		scale: scale,
+		logging: true,
+		backgroundColor: '#ffffff',
+		width: Math.round(logicalContainerWidth),
+		height: Math.round(logicalContainerHeight),
+		windowWidth: Math.round(logicalContainerWidth),
+		windowHeight: Math.round(logicalContainerHeight),
+		imageTimeout: 0,
+		ignoreElements: (el) => {
+			return el.id === 'map-preview' || el.id === 'artistic-map' || el.classList.contains('leaflet-control-container');
+		},
+		onclone: (clonedDoc) => {
+			const isArtistic = state.renderMode === 'artistic';
+			const theme = getSelectedTheme();
+			const artisticTheme = getSelectedArtisticTheme();
+			const activeTheme = isArtistic ? artisticTheme : theme;
+			const themeColor = activeTheme.background || activeTheme.bg || activeTheme.overlayBg || '#ffffff';
+			const textColor = activeTheme.text || activeTheme.textColor || '#000000';
+
+			const clonedScaler = clonedDoc.querySelector('#poster-scaler');
+			const clonedContainer = clonedDoc.querySelector('#poster-container');
+			const clonedMain = clonedDoc.querySelector('main');
+
+			clonedDoc.body.style.width = `${Math.round(logicalContainerWidth)}px`;
+			clonedDoc.body.style.height = `${Math.round(logicalContainerHeight)}px`;
+			clonedDoc.body.style.overflow = 'visible';
+
+			if (clonedMain) {
+				clonedMain.style.display = 'block';
+				clonedMain.style.padding = '0';
+				clonedMain.style.margin = '0';
+				clonedMain.style.width = `${Math.round(logicalContainerWidth)}px`;
+				clonedMain.style.height = `${Math.round(logicalContainerHeight)}px`;
+				clonedMain.style.transform = 'none';
+			}
+
+			if (clonedScaler) {
+				clonedScaler.style.transform = 'none';
+				clonedScaler.style.width = `${Math.round(logicalContainerWidth)}px`;
+				clonedScaler.style.height = `${Math.round(logicalContainerHeight)}px`;
+				clonedScaler.style.margin = '0';
+				clonedScaler.style.padding = '0';
+			}
+
+			if (clonedContainer) {
+				clonedContainer.style.transform = 'none';
+				clonedContainer.style.width = `${Math.round(logicalContainerWidth)}px`;
+				clonedContainer.style.height = `${Math.round(logicalContainerHeight)}px`;
+				clonedContainer.style.position = 'relative';
+				clonedContainer.style.margin = '0';
+				clonedContainer.style.boxShadow = 'none';
+				clonedContainer.style.overflow = 'hidden';
+				clonedContainer.style.backgroundColor = activeTheme.background || activeTheme.bg || '#ffffff';
+
+				const cMap = clonedDoc.querySelector('#map-preview');
+				const cArt = clonedDoc.querySelector('#artistic-map');
+				const cBorder = clonedDoc.querySelector('#mat-border');
+				if (cMap) cMap.style.visibility = 'hidden';
+				if (cArt) cArt.style.visibility = 'hidden';
+				if (cBorder) cBorder.style.visibility = 'hidden';
+
+				const matEnabled = state.matEnabled;
+				const matWidthLogical = matEnabled ? (state.matWidth / scale) : 0;
+
+				if (snapshot) {
+					const img = clonedDoc.createElement('img');
+					img.src = snapshot;
+					img.style.position = 'absolute';
+					img.style.top = `${matWidthLogical}px`;
+					img.style.left = `${matWidthLogical}px`;
+					img.style.width = `${logicalContainerWidth - 2 * matWidthLogical}px`;
+					img.style.height = `${logicalContainerHeight - 2 * matWidthLogical}px`;
+					img.style.objectFit = 'cover';
+					img.style.zIndex = '0';
+					img.style.display = 'block';
+
+					if (matEnabled && state.matShowBorder) {
+						const borderDiv = clonedDoc.createElement('div');
+						borderDiv.style.position = 'absolute';
+						borderDiv.style.top = `${matWidthLogical}px`;
+						borderDiv.style.left = `${matWidthLogical}px`;
+						borderDiv.style.width = `${logicalContainerWidth - 2 * matWidthLogical}px`;
+						borderDiv.style.height = `${logicalContainerHeight - 2 * matWidthLogical}px`;
+						const borderWidth = (state.matBorderWidth || 1) / scale;
+						borderDiv.style.border = `${borderWidth}px solid ${textColor}`;
+						borderDiv.style.opacity = state.matBorderOpacity || 1;
+						borderDiv.style.zIndex = '6';
+						borderDiv.style.pointerEvents = 'none';
+						borderDiv.style.boxSizing = 'border-box';
+						clonedContainer.appendChild(borderDiv);
+					}
+
+					clonedContainer.prepend(img);
+				}
+
+				const vignette = clonedDoc.querySelector('#vignette-overlay');
+				if (vignette) {
+					vignette.style.position = 'absolute';
+					vignette.style.top = `${matWidthLogical}px`;
+					vignette.style.left = `${matWidthLogical}px`;
+					vignette.style.width = `${logicalContainerWidth - 2 * matWidthLogical}px`;
+					vignette.style.height = `${logicalContainerHeight - 2 * matWidthLogical}px`;
+					vignette.style.pointerEvents = 'none';
+					vignette.style.zIndex = '5';
+
+					if (state.overlayBgType === 'vignette') {
+						vignette.style.display = 'block';
+						vignette.style.opacity = '1';
+						const colorSolid = hexToRgba(themeColor, 1);
+						const colorTrans = hexToRgba(themeColor, 0);
+						vignette.style.background = `linear-gradient(to bottom, ${colorSolid} 0%, ${colorSolid} 3%, ${colorTrans} 20%, ${colorTrans} 80%, ${colorSolid} 97%, ${colorSolid} 100%)`;
+					} else {
+						vignette.style.display = 'none';
+					}
+				}
+			}
+
+			const overlay = clonedDoc.querySelector('#poster-overlay');
+			if (overlay) {
+				overlay.style.position = 'absolute';
+				overlay.style.right = '';
+				overlay.style.bottom = '';
+				overlay.style.transform = 'translate(-50%, -50%)';
+				overlay.style.maxWidth = '90%';
+				overlay.style.width = '';
+				overlay.style.zIndex = '10';
+
+				const overlayX = state.overlayX !== undefined ? state.overlayX : 0.5;
+				const overlayY = state.overlayY !== undefined ? state.overlayY : 0.85;
+
+				overlay.style.left = `${overlayX * 100}%`;
+				overlay.style.top = `${overlayY * 100}%`;
+				{
+					const EDGE = 8;
+					const cW = logicalContainerWidth;
+					const cH = logicalContainerHeight;
+					const oW = overlay.offsetWidth;
+					const oH = overlay.offsetHeight;
+					if (cW > 0 && cH > 0 && oW > 0 && oH > 0) {
+						const cx = Math.max((oW / 2 + EDGE) / cW, Math.min(1 - (oW / 2 + EDGE) / cW, overlayX));
+						const cy = Math.max((oH / 2 + EDGE) / cH, Math.min(1 - (oH / 2 + EDGE) / cH, overlayY));
+						overlay.style.left = `${cx * 100}%`;
+						overlay.style.top = `${cy * 100}%`;
+					}
+				}
+
+				const clonedOverlayBg = clonedDoc.querySelector('.overlay-bg');
+				if (clonedOverlayBg && clonedContainer) {
+					clonedContainer.appendChild(clonedOverlayBg);
+					clonedOverlayBg.style.position = 'absolute';
+					clonedOverlayBg.style.top = '0';
+					clonedOverlayBg.style.left = '0';
+					clonedOverlayBg.style.right = '0';
+					clonedOverlayBg.style.bottom = '0';
+					clonedOverlayBg.style.width = '100%';
+					clonedOverlayBg.style.height = '100%';
+					clonedOverlayBg.style.pointerEvents = 'none';
+					clonedOverlayBg.style.zIndex = '1';
+					clonedOverlayBg.style.display = 'none';
+				}
+			}
+
+			const city = clonedDoc.querySelector('#display-city');
+			if (city) {
+				city.style.transform = 'none';
+				city.style.color = textColor;
+				city.style.fontFamily = state.cityFont;
+			}
+
+			const country = clonedDoc.querySelector('#display-country');
+			if (country) {
+				country.style.transform = 'none';
+				country.style.color = textColor;
+				country.style.fontFamily = state.countryFont;
+				if (state.showCountry === false) country.style.display = 'none';
+			}
+
+			const coords = clonedDoc.querySelector('#display-coords');
+			if (coords) {
+				coords.style.transform = 'none';
+				coords.style.color = textColor;
+				coords.style.fontFamily = state.coordsFont;
+				if (state.showCoords === false) coords.style.display = 'none';
+			}
+
+			const attr = clonedDoc.querySelector('#poster-attribution');
+			if (attr) {
+				attr.style.color = textColor;
+				const matWidthLogical = state.matEnabled ? (state.matWidth / scale) : 0;
+				attr.style.right = `${matWidthLogical + (12 / scale)}px`;
+				attr.style.bottom = `${matWidthLogical + (12 / scale)}px`;
+				attr.style.fontSize = `${8 / scale}px`;
+				attr.style.opacity = '0.35';
+			}
+
+			const clonedDivider = clonedDoc.querySelector('#poster-divider');
+			if (clonedDivider) {
+				clonedDivider.style.transform = 'none';
+				clonedDivider.style.backgroundColor = textColor;
+				if (state.showCountry === false && state.showCoords === false) {
+					clonedDivider.style.display = 'none';
+				}
+
+				const defaultDividerOffsets = { small: 32, medium: 40, large: 56 };
+				const opts = Object.assign({}, options || {});
+				let dividerOffset = 0;
+				if (typeof opts.dividerOffset === 'number') {
+					dividerOffset = opts.dividerOffset;
+				} else if (opts.dividerOffsets && typeof opts.dividerOffsets[state.overlaySize || 'medium'] === 'number') {
+					dividerOffset = opts.dividerOffsets[state.overlaySize || 'medium'];
+				} else {
+					const sizeKey = state.overlaySize || 'medium';
+					dividerOffset = defaultDividerOffsets[sizeKey] || 0;
+				}
+
+				if (dividerOffset && city) {
+					if (dividerOffset > 0) {
+						city.style.marginBottom = dividerOffset + 'px';
+					} else {
+						clonedDivider.style.marginTop = dividerOffset + 'px';
+					}
+
+					clonedDivider.style.marginBottom = Math.round(dividerOffset * 0.2) + 'px';
+				}
+			}
+		}
+	});
+
+	console.log('[Export] html2canvas done.');
+	return canvas;
+}
+
 export async function exportToPNG(element, filename, statusElement, options = {}) {
 	if (statusElement) statusElement.classList.remove('hidden');
 
 	try {
-		const snapshot = await captureMapSnapshot();
-		const targetWidth = state.width;
-		const targetHeight = state.height;
-
-		if (document.fonts && document.fonts.ready) {
-			try { await document.fonts.ready; } catch (e) { }
-		}
-
-		const posterContainerEl = document.getElementById('poster-container');
-		const logicalContainerWidth = posterContainerEl ? (posterContainerEl.offsetWidth || targetWidth) : targetWidth;
-		const logicalContainerHeight = posterContainerEl ? (posterContainerEl.offsetHeight || targetHeight) : targetHeight;
-		const scale = logicalContainerWidth > 0 ? (targetWidth / logicalContainerWidth) : 1;
-
-		const canvas = await html2canvas(element, {
-			useCORS: true,
-			scale: scale,
-			logging: false,
-			backgroundColor: '#ffffff',
-			width: Math.round(logicalContainerWidth),
-			height: Math.round(logicalContainerHeight),
-			windowWidth: Math.round(logicalContainerWidth),
-			windowHeight: Math.round(logicalContainerHeight),
-			imageTimeout: 0,
-			ignoreElements: (el) => {
-				return el.id === 'map-preview' || el.id === 'artistic-map' || el.classList.contains('leaflet-control-container');
-			},
-			onclone: (clonedDoc) => {
-				const isArtistic = state.renderMode === 'artistic';
-				const theme = getSelectedTheme();
-				const artisticTheme = getSelectedArtisticTheme();
-				const activeTheme = isArtistic ? artisticTheme : theme;
-				const themeColor = activeTheme.background || activeTheme.bg || activeTheme.overlayBg || '#ffffff';
-				const textColor = activeTheme.text || activeTheme.textColor || '#000000';
-
-				const clonedScaler = clonedDoc.querySelector('#poster-scaler');
-				const clonedContainer = clonedDoc.querySelector('#poster-container');
-				const clonedMain = clonedDoc.querySelector('main');
-
-				clonedDoc.body.style.width = `${Math.round(logicalContainerWidth)}px`;
-				clonedDoc.body.style.height = `${Math.round(logicalContainerHeight)}px`;
-				clonedDoc.body.style.overflow = 'visible';
-
-				if (clonedMain) {
-					clonedMain.style.display = 'block';
-					clonedMain.style.padding = '0';
-					clonedMain.style.margin = '0';
-					clonedMain.style.width = `${Math.round(logicalContainerWidth)}px`;
-					clonedMain.style.height = `${Math.round(logicalContainerHeight)}px`;
-					clonedMain.style.transform = 'none';
-				}
-
-				if (clonedScaler) {
-					clonedScaler.style.transform = 'none';
-					clonedScaler.style.width = `${Math.round(logicalContainerWidth)}px`;
-					clonedScaler.style.height = `${Math.round(logicalContainerHeight)}px`;
-					clonedScaler.style.margin = '0';
-					clonedScaler.style.padding = '0';
-				}
-
-				if (clonedContainer) {
-					clonedContainer.style.transform = 'none';
-					clonedContainer.style.width = `${Math.round(logicalContainerWidth)}px`;
-					clonedContainer.style.height = `${Math.round(logicalContainerHeight)}px`;
-					clonedContainer.style.position = 'relative';
-					clonedContainer.style.margin = '0';
-					clonedContainer.style.boxShadow = 'none';
-					clonedContainer.style.overflow = 'hidden';
-					clonedContainer.style.backgroundColor = activeTheme.background || activeTheme.bg || '#ffffff';
-
-					const cMap = clonedDoc.querySelector('#map-preview');
-					const cArt = clonedDoc.querySelector('#artistic-map');
-					const cBorder = clonedDoc.querySelector('#mat-border');
-					if (cMap) cMap.style.visibility = 'hidden';
-					if (cArt) cArt.style.visibility = 'hidden';
-					if (cBorder) cBorder.style.visibility = 'hidden';
-
-					const matEnabled = state.matEnabled;
-					const matWidthLogical = matEnabled ? (state.matWidth / scale) : 0;
-
-					if (snapshot) {
-						const img = clonedDoc.createElement('img');
-						img.src = snapshot;
-						img.style.position = 'absolute';
-						img.style.top = `${matWidthLogical}px`;
-						img.style.left = `${matWidthLogical}px`;
-						img.style.width = `${logicalContainerWidth - 2 * matWidthLogical}px`;
-						img.style.height = `${logicalContainerHeight - 2 * matWidthLogical}px`;
-						img.style.objectFit = 'cover';
-						img.style.zIndex = '0';
-						img.style.display = 'block';
-
-						if (matEnabled && state.matShowBorder) {
-							const borderDiv = clonedDoc.createElement('div');
-							borderDiv.style.position = 'absolute';
-							borderDiv.style.top = `${matWidthLogical}px`;
-							borderDiv.style.left = `${matWidthLogical}px`;
-							borderDiv.style.width = `${logicalContainerWidth - 2 * matWidthLogical}px`;
-							borderDiv.style.height = `${logicalContainerHeight - 2 * matWidthLogical}px`;
-							const borderWidth = (state.matBorderWidth || 1) / scale;
-							borderDiv.style.border = `${borderWidth}px solid ${textColor}`;
-							borderDiv.style.opacity = state.matBorderOpacity || 1;
-							borderDiv.style.zIndex = '6';
-							borderDiv.style.pointerEvents = 'none';
-							borderDiv.style.boxSizing = 'border-box';
-							clonedContainer.appendChild(borderDiv);
-						}
-
-						clonedContainer.prepend(img);
-					}
-
-					const vignette = clonedDoc.querySelector('#vignette-overlay');
-					if (vignette) {
-						vignette.style.position = 'absolute';
-						vignette.style.top = `${matWidthLogical}px`;
-						vignette.style.left = `${matWidthLogical}px`;
-						vignette.style.width = `${logicalContainerWidth - 2 * matWidthLogical}px`;
-						vignette.style.height = `${logicalContainerHeight - 2 * matWidthLogical}px`;
-						vignette.style.pointerEvents = 'none';
-						vignette.style.zIndex = '5';
-
-				if (state.overlayBgType === 'vignette') {
-					vignette.style.display = 'block';
-					vignette.style.opacity = '1';
-					const colorSolid = hexToRgba(themeColor, 1);
-					const colorTrans = hexToRgba(themeColor, 0);
-					vignette.style.background = `linear-gradient(to bottom, ${colorSolid} 0%, ${colorSolid} 3%, ${colorTrans} 20%, ${colorTrans} 80%, ${colorSolid} 97%, ${colorSolid} 100%)`;
-				} else {
-					vignette.style.display = 'none';
-				}
-					}
-				}
-
-				const overlay = clonedDoc.querySelector('#poster-overlay');
-				if (overlay) {
-					overlay.style.position = 'absolute';
-					overlay.style.right = '';
-					overlay.style.bottom = '';
-					overlay.style.transform = 'translate(-50%, -50%)';
-					overlay.style.maxWidth = '90%';
-					overlay.style.width = '';
-					overlay.style.zIndex = '10';
-
-					const overlayX = state.overlayX !== undefined ? state.overlayX : 0.5;
-					const overlayY = state.overlayY !== undefined ? state.overlayY : 0.85;
-
-					overlay.style.left = `${overlayX * 100}%`;
-					overlay.style.top = `${overlayY * 100}%`;
-					{
-						const EDGE = 8;
-						const cW = logicalContainerWidth;
-						const cH = logicalContainerHeight;
-						const oW = overlay.offsetWidth;
-						const oH = overlay.offsetHeight;
-						if (cW > 0 && cH > 0 && oW > 0 && oH > 0) {
-							const cx = Math.max((oW / 2 + EDGE) / cW, Math.min(1 - (oW / 2 + EDGE) / cW, overlayX));
-							const cy = Math.max((oH / 2 + EDGE) / cH, Math.min(1 - (oH / 2 + EDGE) / cH, overlayY));
-							overlay.style.left = `${cx * 100}%`;
-							overlay.style.top = `${cy * 100}%`;
-						}
-					}
-
-					const clonedOverlayBg = clonedDoc.querySelector('.overlay-bg');
-					if (clonedOverlayBg && clonedContainer) {
-						clonedContainer.appendChild(clonedOverlayBg);
-						clonedOverlayBg.style.position = 'absolute';
-						clonedOverlayBg.style.top = '0';
-						clonedOverlayBg.style.left = '0';
-						clonedOverlayBg.style.right = '0';
-						clonedOverlayBg.style.bottom = '0';
-						clonedOverlayBg.style.width = '100%';
-						clonedOverlayBg.style.height = '100%';
-						clonedOverlayBg.style.pointerEvents = 'none';
-						clonedOverlayBg.style.zIndex = '1';
-						clonedOverlayBg.style.display = 'none';
-					}
-				}
-
-				const city = clonedDoc.querySelector('#display-city');
-				if (city) {
-					city.style.transform = 'none';
-					city.style.color = textColor;
-					city.style.fontFamily = state.cityFont;
-				}
-
-				const country = clonedDoc.querySelector('#display-country');
-				if (country) {
-					country.style.transform = 'none';
-					country.style.color = textColor;
-					country.style.fontFamily = state.countryFont;
-					if (state.showCountry === false) country.style.display = 'none';
-				}
-
-				const coords = clonedDoc.querySelector('#display-coords');
-				if (coords) {
-					coords.style.transform = 'none';
-					coords.style.color = textColor;
-					coords.style.fontFamily = state.coordsFont;
-					if (state.showCoords === false) coords.style.display = 'none';
-				}
-
-				const attr = clonedDoc.querySelector('#poster-attribution');
-				if (attr) {
-					attr.style.color = textColor;
-					const matWidthLogical = state.matEnabled ? (state.matWidth / scale) : 0;
-					attr.style.right = `${matWidthLogical + (12 / scale)}px`;
-					attr.style.bottom = `${matWidthLogical + (12 / scale)}px`;
-					attr.style.fontSize = `${8 / scale}px`;
-					attr.style.opacity = '0.35';
-				}
-
-				const clonedDivider = clonedDoc.querySelector('#poster-divider');
-				if (clonedDivider) {
-					clonedDivider.style.transform = 'none';
-					clonedDivider.style.backgroundColor = textColor;
-					if (state.showCountry === false && state.showCoords === false) {
-						clonedDivider.style.display = 'none';
-					}
-
-					const defaultDividerOffsets = { small: 32, medium: 40, large: 56 };
-					const opts = Object.assign({}, options || {});
-					let dividerOffset = 0;
-					if (typeof opts.dividerOffset === 'number') {
-						dividerOffset = opts.dividerOffset;
-					} else if (opts.dividerOffsets && typeof opts.dividerOffsets[state.overlaySize || 'medium'] === 'number') {
-						dividerOffset = opts.dividerOffsets[state.overlaySize || 'medium'];
-					} else {
-						const sizeKey = state.overlaySize || 'medium';
-						dividerOffset = defaultDividerOffsets[sizeKey] || 0;
-					}
-
-					if (dividerOffset && city) {
-						if (dividerOffset > 0) {
-							city.style.marginBottom = dividerOffset + 'px';
-						} else {
-							clonedDivider.style.marginTop = dividerOffset + 'px';
-						}
-
-						clonedDivider.style.marginBottom = Math.round(dividerOffset * 0.2) + 'px';
-					}
-				}
-			}
-		});
+		const canvas = await generateExportCanvas(element, options);
 
 		const link = document.createElement('a');
 		link.download = filename;
@@ -512,4 +529,18 @@ export async function exportToPNG(element, filename, statusElement, options = {}
 	} finally {
 		if (statusElement) statusElement.classList.add('hidden');
 	}
+}
+
+/**
+ * Export and return a PNG Blob instead of triggering a download.
+ * Used by the SDK and headless / REST API modes.
+ */
+export async function exportToPNGBlob(element, options = {}) {
+	const canvas = await generateExportCanvas(element, options);
+	return new Promise((resolve, reject) => {
+		canvas.toBlob((blob) => {
+			if (blob) resolve(blob);
+			else reject(new Error('Canvas toBlob returned null'));
+		}, 'image/png');
+	});
 }

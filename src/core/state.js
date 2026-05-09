@@ -151,3 +151,30 @@ export function getSelectedArtisticTheme() {
 	const custom = customs.find(t => t.id === state.artisticTheme);
 	return custom || artisticThemes.cyber_noir;
 }
+
+/**
+ * Return a serializable config object representing the current state.
+ * Suitable for saving, sharing via URL, or sending to the REST API.
+ */
+export function toConfig() {
+	const out = {};
+	for (const k of SAVED_KEYS) {
+		out[k] = state[k];
+	}
+	return out;
+}
+
+/**
+ * Apply a serialized config object to state in bulk.
+ * Only keys present in SAVED_KEYS are applied.
+ */
+export function fromConfig(config) {
+	if (!config || typeof config !== 'object') return;
+	const toApply = {};
+	for (const k of SAVED_KEYS) {
+		if (k in config) toApply[k] = config[k];
+	}
+	if (Object.keys(toApply).length > 0) {
+		updateState(toApply);
+	}
+}

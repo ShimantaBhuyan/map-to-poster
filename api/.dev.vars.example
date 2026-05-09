@@ -1,0 +1,5 @@
+# Local development overrides for the REST API Worker
+# Copy this to api/.dev.vars for local testing
+
+# Point to your local Vite dev server for generate endpoint testing
+APP_URL=http://localhost:5173
