@@ -3,9 +3,17 @@ import { subscribe, state, getSelectedTheme } from './src/core/state.js';
 import { initMap, updateMapTheme, invalidateMapSize, waitForTilesLoad, waitForArtisticIdle, updateMarkerStyles, updateRouteStyles } from './src/map/map-init.js';
 import { setupControls, updatePreviewStyles } from './src/ui/form.js';
 import { exportToPNG } from './src/core/export.js';
+import { applyUrlParams } from './src/sdk/url-params.js';
+import { MapToPoster } from './src/sdk/index.js';
+
+// Expose SDK globally for console/script access
+window.MapToPoster = MapToPoster;
 
 const initialTheme = getSelectedTheme();
 initMap('map-preview', [state.lat, state.lon], state.zoom, initialTheme.tileUrl);
+
+// Apply URL parameters (overrides saved settings)
+applyUrlParams().catch(err => console.error('URL params application failed:', err));
 
 const syncUI = setupControls();
 
